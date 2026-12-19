@@ -39,7 +39,7 @@ from unifideck.launcher.proton.infrastructure.ge_install_lock import (
 from unifideck.launcher.proton.infrastructure.ge_marker import (
     write_latest_tag as _write_marker,
 )
-from unifideck.utils import vdf_compat
+from unifideck.utils import host_arch, vdf_compat
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +211,9 @@ def proton_install_problem(proton_script: Path) -> str | None:
             return "files/ payload missing or empty"
         if not (files_dir / "bin" / "wine").is_file():
             return "files/bin/wine missing"
+        # arm64 port: umu cannot run an x86_64 Proton on an arm64 host.
+        if foreign := host_arch.foreign_binary_problem(files_dir / "bin" / "wine"):
+            return foreign
         if not version.is_file() or version.stat().st_size == 0:
             return "version file missing or empty"
         if not _toolmanifest_ok(root):
@@ -246,6 +249,8 @@ def _select_tarball(assets: list[dict[str, Any]], tag: str | None = None) -> str
     through it — so the positive matches deliberately run first.
     """
     urls = {a.get("name", ""): a.get("browser_download_url") for a in assets}
+    if host_arch.is_arm64():  # arm64 port: only GE's aarch64 build runs here
+        return host_arch.arm64_ge_tarball(urls, tag)
 
     if tag:
         for expected in (f"{tag}-x86_64.tar.gz", f"{tag}.tar.gz"):

@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from unifideck.utils import host_arch
+
 logger = logging.getLogger(__name__)
 
 # e_ident[EI_CLASS]: 1 = ELFCLASS32, 2 = ELFCLASS64.
@@ -251,7 +253,9 @@ def detect_32bit_vulkan() -> Vulkan32Report:
 
     if any(icd.is_32bit for icd in icds):
         verdict = Vulkan32.PRESENT
-    elif any(icd.decided_by_elf for icd in icds):
+    # arm64 port: arm64 Proton runs 32-bit code through wow64 on the 64-bit
+    # driver, and an arm64 host has no 32-bit libraries, so absence proves nothing.
+    elif any(icd.decided_by_elf for icd in icds) and not host_arch.is_arm64():
         verdict = Vulkan32.ABSENT
     else:
         verdict = Vulkan32.UNKNOWN

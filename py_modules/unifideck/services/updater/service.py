@@ -33,6 +33,8 @@ from typing import Any
 import aiohttp
 import certifi
 
+from unifideck.utils import host_arch
+
 logger = logging.getLogger(__name__)
 
 
@@ -359,3 +361,7 @@ class UpdaterService:
             body=entry.get("body", ""),
             download_count=zip_asset.get("download_count", 0),
         )
+
+
+# arm64 port: offer this fork's arm64 builds, never upstream's x86_64 zips.
+UpdaterService.GITHUB_API_URL = host_arch.updater_api_url(UpdaterService.GITHUB_API_URL)

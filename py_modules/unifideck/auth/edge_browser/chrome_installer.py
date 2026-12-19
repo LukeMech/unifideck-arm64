@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from unifideck.core.net import ssl_ctx_strict
+from unifideck.utils import host_arch
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,10 @@ CHROME_URL = (
     f"releases/download/{_RELEASE}/{_ARCHIVE_DIR}.tar.xz"
 )
 CHROME_SHA256 = "d35a9064068274af1a2efa8bcb9b42306e590f9b5c929789f2e0e51a35880499"
+# arm64 port: the same release's aarch64 build (utils/arm64_pins.py). Without
+# a pin for this version the x86_64 build stays, which still runs under FEX.
+if host_arch.is_arm64() and (_arm64 := host_arch.arm64_chromium(CHROME_VERSION)):
+    _ARCHIVE_DIR, CHROME_URL, CHROME_SHA256 = _arm64["archive_dir"], _arm64["url"], _arm64["sha256"]
 #: Shown to the user before the download (MB).
 CHROME_DOWNLOAD_MB = 160
 #: ``install_blocking``'s error when the download itself failed (no network).

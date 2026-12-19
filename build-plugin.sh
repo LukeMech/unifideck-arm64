@@ -1985,4 +1985,7 @@ main() {
     fi
 }
 
+# arm64 port: per-arch overrides; a no-op unless the target is aarch64.
+[ -f "$SCRIPT_DIR/arm64/build-overrides.sh" ] && . "$SCRIPT_DIR/arm64/build-overrides.sh"
+
 main "$@"

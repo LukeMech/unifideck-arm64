@@ -1,0 +1,171 @@
+# .github/workflows/arm64-release.yml
+#
+# arm64 (aarch64) build of Unifideck for Armada OS and other arm64 Linux
+# handhelds running Decky natively. Fork-only: it never runs upstream.
+#
+# Runs on GitHub's native arm64 runner because the build executes every
+# downloaded tool to validate it, and the result is checked natively too:
+# every bundled binary and native module must be aarch64, and the backend's
+# compiled dependencies must import under both Decky Pythons (3.11, 3.14).
+#
+# On a push to the default branch (e.g. after syncing with upstream) it
+# publishes a release tagged arm64-v<version> with one asset,
+# Unifideck-arm64-v<version>.zip, once per upstream version. That shape is
+# what a custom Decky store built by decky-plugin-store's build_store.py
+# expects:
+#
+#     [[github]]
+#     repo = "LukeMech/unifideck-arm64"
+#
+# The store keys builds by version, so a version is published once. A manual
+# run with "replace" swaps in a new build of an already released version.
+# Old releases are never pruned: the store drops versions whose release is gone.
+
+name: arm64 build (Armada OS)
+
+on:
+  push:
+    branches:
+      - staging
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a release for this version if none exists
+        type: boolean
+        default: true
+      replace:
+        description: Replace the existing release of this version
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository != 'mubaraknumann/unifideck'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python (3.14 for the import check, 3.11 as default)
+        uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.14
+            3.11
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check arm64 pins against upstream
+        run: python3 arm64/update_pins.py --check
+
+      - name: arm64 unit tests
+        run: |
+          python3 -m pip install --quiet -r requirements.txt "pytest>=8,<9" "pytest-asyncio>=0.23,<1"
+          python3 -m pytest -q tests/unit/test_arm64_port.py
+
+      - name: Build plugin (aarch64)
+        env:
+          UNIFIDECK_TARGET_ARCH: aarch64
+        run: ./build-plugin.sh prod
+
+      - name: Verify the package is native arm64
+        id: package
+        run: |
+          set -euo pipefail
+          zip=$(ls out/unifideck-arm64.prod.v*.zip)
+          rm -rf verify && mkdir verify && unzip -q "$zip" -d verify
+          p=verify/Unifideck
+
+          bins=(bin/nile bin/comet bin/butler/butler bin/butler/7z.so bin/butler/libc7zip.so bin/cabextract/cabextract)
+          for f in "${bins[@]}" bin/legendary bin/gogdl bin/winetricks; do
+            test -f "$p/$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          if (cd "$p" && file "${bins[@]}") | grep -v aarch64; then
+            echo "::error::non-arm64 binary in the package"; exit 1
+          fi
+          if find "$p/py_modules" -name '*.so' -print0 | xargs -0 -r file | grep -v aarch64; then
+            echo "::error::non-arm64 native module in py_modules"; exit 1
+          fi
+
+          for py in python3.11 python3.14; do
+            (cd "$p" && "$py" -I -c "import sys; sys.path.insert(0, 'py_modules'); \
+              import aiohttp, yarl, multidict, frozenlist, propcache, websockets, cffi, _cffi_backend, \
+              rpds, jsonschema, cryptography.hazmat.bindings._rust; print('imports ok on', sys.version.split()[0])")
+          done
+
+          "$p/bin/legendary" --version
+          "$p/bin/gogdl" --version --auth-config-path /dev/null
+          "$p/bin/nile" --version
+          "$p/bin/comet" --version
+          "$p/bin/butler/butler" -V
+          "$p/bin/cabextract/cabextract" --version
+
+          version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=arm64-v$version" >> "$GITHUB_OUTPUT"
+          echo "asset=Unifideck-arm64-v$version.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Unifideck-arm64
+          path: verify/
+          if-no-files-found: error
+
+      - name: Publish release
+        if: >-
+          (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+          || (github.event_name == 'workflow_dispatch' && inputs.publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.package.outputs.tag }}
+          ASSET: ${{ steps.package.outputs.asset }}
+          VERSION: ${{ steps.package.outputs.version }}
+          ZIP: ${{ steps.package.outputs.zip }}
+          REPLACE: ${{ github.event_name == 'workflow_dispatch' && inputs.replace }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            if [ "$REPLACE" != "true" ]; then
+              echo "$TAG is already released; build checked, nothing published."
+              echo "Run the workflow manually with 'replace' to swap in this build."
+              exit 0
+            fi
+            echo "Replacing $TAG with a build of $GITHUB_SHA"
+            gh release delete "$TAG" --yes --cleanup-tag
+          fi
+          cp "$ZIP" "$ASSET"
+          cat > notes.md <<EOF
+          Unifideck $VERSION built natively for arm64 (aarch64) from ${GITHUB_SHA}.
+          For Armada OS (Retroid Pocket 6 and other Snapdragon handhelds) and other
+          arm64 Linux systems running Decky Loader natively. See docs/ARMADA.md.
+
+          Install: Decky > Settings > Developer > Install Plugin from ZIP, or add
+          this repository to a custom Decky store.
+          EOF
+          gh release create "$TAG" "$ASSET" --latest --target "$GITHUB_SHA" \
+            --title "Unifideck $VERSION (arm64)" --notes-file notes.md

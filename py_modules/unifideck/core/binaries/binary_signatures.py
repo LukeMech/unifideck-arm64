@@ -28,6 +28,8 @@ import hashlib
 import logging
 from pathlib import Path
 
+from unifideck.utils import host_arch
+
 logger = logging.getLogger(__name__)
 
 
@@ -122,7 +124,8 @@ def verify_bundled_binary(
     as "do NOT invoke this binary" and log at ERROR.
 
     """
-    expected = _KNOWN_HASHES.get(tool_name, "")
+    # arm64 port: an arm64 host ships arm64 binaries (utils/arm64_pins.py).
+    expected = host_arch.bundled_binary_sha256(tool_name, _KNOWN_HASHES.get(tool_name, ""))
     if not expected:
         logger.debug(
             "[binary_signatures] No reference hash for %s — "
